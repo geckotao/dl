@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能打铃管理系统</title>
+    <link href="{{ url_for('static', filename='css/bootstrap.min.css') }}" rel="stylesheet">
+    <style>
+        body { padding-top: 20px; }
+        .timeline-event { border-left: 3px solid #0d6efd; padding-left: 10px; margin-bottom: 10px; }
+    </style>
+</head>
+<body class="bg-light">
+    <div class="container">
+        <!-- 顶部状态栏 -->
+        <div class="d-flex justify-content-between align-items-center mb-4 p-3 bg-white rounded shadow-sm">
+            <h4 class="mb-0">🔔 智能打铃管理系统 <span class="badge bg-secondary">{{ '⏸️ 已暂停' if paused else '▶️ 运行中' }}</span></h4>
+            <button class="btn btn-primary" onclick="togglePause()">{{ '恢复打铃' if paused else '一键暂停' }}</button>
+        </div>
+
+        <!-- 导航标签 -->
+        <ul class="nav nav-tabs mb-3" id="mainTab" role="tablist">
+            <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#timeline">📊 今日时间轴</a></li>
+            <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#manual">📢 手动广播</a></li>
+            <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#rules">⚙️ 规则管理</a></li>
+            <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#holidays">📅 节假日管理</a></li>
+            <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#logs">📜 运行日志</a></li>
+            <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#settings">🔒 系统设置</a></li>
+        </ul>
+
+        <!-- 标签内容区 -->
+        <div class="tab-content bg-white p-4 rounded shadow-sm">
+            <!-- 1. 今日时间轴 -->
+            <div class="tab-pane fade show active" id="timeline">
+                <h5>今日打铃计划</h5>
+                <div id="timelineList" class="mt-3">加载中...</div>
+            </div>
+
+            <!-- 2. 手动广播 -->
+            <div class="tab-pane fade" id="manual">
+                <h5>手动广播</h5>
+                <p class="text-muted">手动播放优先级最高，播放期间将自动暂停定时打铃任务。</p>
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label">选择音频文件:</label>
+                        <select class="form-select" id="manualSound">
+                            {% for f in music_files %}<option value="{{ f }}">{{ f }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">音量调节: <span id="volVal">100</span>%</label>
+                        <input type="range" class="form-range" min="0" max="100" value="100" id="manualVol" oninput="document.getElementById('volVal').innerText=this.value">
+                    </div>
+                    <div class="col-md-5 d-flex align-items-end gap-2">
+                        <button class="btn btn-success" onclick="manualPlay()">▶️ 立即播放</button>
+                        <button class="btn btn-danger" onclick="manualStop()">⏹️ 停止播放</button>
+                        <span class="ms-3 text-muted" id="manualStatus">当前状态：待机中</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. 规则管理 -->
+            <div class="tab-pane fade" id="rules">
+                <div class="d-flex justify-content-between mb-3">
+                    <h5>打铃规则</h5>
+                    <div>
+                        <button class="btn btn-primary btn-sm" onclick="openRuleModal()">+ 新增规则</button>
+                        <a href="/export_csv" class="btn btn-sm btn-success">📥 导出当前规则</a>
+                        <a href="/download_template" class="btn btn-sm btn-outline-info">📄 下载CSV模板</a>
+                        <form id="importCsvForm" class="btn btn-primary btn-sm" style="display: inline-block; margin-left: 10px;">
+                            <input type="file" name="file" id="csvFileInput" accept=".csv" required  style="display: inline-block; width: auto;">
+                            <button type="submit" >📥 导入CSV</button>
+                        </form>
+                        <div id="importResultMsg" style="margin-top: 5px; font-size: 14px;"></div>
+
+                    </div>
+                </div>
+                <table class="table table-bordered">
+                    <thead><tr><th>时间</th><th>说明</th><th>日期/星期</th><th>铃声</th><th>音量</th><th>偏移</th><th>操作</th></tr></thead>
+                    <tbody id="rulesList"></tbody>
+                </table>
+            </div>
+
+            <!-- 4. 节假日管理 -->
+            <div class="tab-pane fade" id="holidays">
+                <h5>节假日管理</h5>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-3"><input type="date" class="form-control" id="holDate"></div>
+                    <div class="col-md-3">
+                        <select class="form-select" id="holType">
+                            <option value="blacklist">黑名单 (静音)</option>
+                            <option value="whitelist">白名单 (强制)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4"><input type="text" class="form-control" id="holDesc" placeholder="说明"></div>
+                    <div class="col-md-2"><button class="btn btn-success w-100" onclick="addHoliday()">添加</button></div>
+                </div>
+                <table class="table table-bordered">
+                    <thead><tr><th>日期</th><th>类型</th><th>说明</th><th>操作</th></tr></thead>
+                    <tbody id="holidaysList"></tbody>
+                </table>
+            </div>
+
+            <!-- 5. 运行日志 -->
+            <div class="tab-pane fade" id="logs">
+                <h5>运行日志 (最新200条)</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr><th>触发时间</th><th>状态</th><th>铃声</th><th>信息</th></tr></thead>
+                    <tbody id="logsList"></tbody>
+                </table>
+            </div>
+
+            <!-- 6. 系统设置 (已修复标签闭合) -->
+            <div class="tab-pane fade" id="settings">
+                <!-- 开机自启动 -->
+                <div class="mb-4">
+                    <h5>开机自启动</h5>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="autoStartSwitch" onchange="toggleAutoStart(this.checked)">
+                        <label class="form-check-label" for="autoStartSwitch">启用开机自启</label>
+                    </div>
+                </div>
+                <hr>
+                
+                <!-- 修改管理员密码 -->
+                <div class="mb-4">
+                    <h5>修改管理员密码</h5>
+                    <div class="row g-2">
+                        <div class="col-md-5"><input type="password" class="form-control" id="oldPwd" placeholder="旧密码"></div>
+                        <div class="col-md-5"><input type="password" class="form-control" id="newPwd" placeholder="新密码"></div>
+                        <div class="col-md-2"><button class="btn btn-warning w-100" onclick="changePassword()">修改密码</button></div>
+                    </div>
+                </div>
+                <hr>
+                
+                <!-- 🌟 修改 Web 访问端口 (标签已完美闭合) -->
+                <div class="mb-4">
+                    <h5>修改 Web 访问端口</h5>
+                    <div class="mb-3">
+                        <label class="form-label">当前端口</label>
+                        <input type="text" class="form-control" value="{{ current_port }}" disabled>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">新端口号</label>
+                        <div class="input-group">
+                            <input type="number" id="newPortInput" class="form-control" placeholder="请输入 1024 - 65535 之间的数字" min="1024" max="65535">
+                            <button class="btn btn-warning" type="button" onclick="changePort()">保存修改</button>
+                        </div>
+                        <div class="form-text text-danger mt-2">
+                            ⚠️ 注意：修改端口后，必须<strong>完全退出程序</strong>（右键系统托盘图标退出）并重新打开才能生效！
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 规则编辑模态框 -->
+    <div class="modal fade" id="ruleModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title">打铃规则</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body">
+                    <input type="hidden" id="ruleId">
+                    <div class="mb-2"><label>时间 (HH:MM:SS)</label><input type="time" step="1" class="form-control" id="ruleTime"></div>
+                    <div class="mb-2"><label>铃声文件</label>
+                        <select class="form-select" id="ruleSound">{% for f in music_files %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col"><label>音量 (0-100)</label><input type="number" class="form-control" id="ruleVol" value="100"></div>
+                        <div class="col"><label>提前分钟数</label><input type="number" class="form-control" id="ruleOffset" value="0"></div>
+                    </div>
+                    <div class="mb-2"><label>说明</label><input type="text" class="form-control" id="ruleDesc"></div>
+                    <div class="mb-2">
+                        <label>任务类型</label>
+                        <div class="form-check"><input class="form-check-input" type="radio" name="ruleType" value="loop" checked onchange="toggleRuleType()"> 循环任务 (按星期)</div>
+                        <div class="form-check"><input class="form-check-input" type="radio" name="ruleType" value="once" onchange="toggleRuleType()"> 单次任务 (指定日期)</div>
+                    </div>
+                    <div id="weekDaysGroup" class="mb-2">
+                        <label>生效日期</label>
+                        <div class="d-flex gap-2">
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Mon" id="wd1"><label class="form-check-label" for="wd1">一</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Tue" id="wd2"><label class="form-check-label" for="wd2">二</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Wed" id="wd3"><label class="form-check-label" for="wd3">三</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Thu" id="wd4"><label class="form-check-label" for="wd4">四</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Fri" id="wd5"><label class="form-check-label" for="wd5">五</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Sat" id="wd6"><label class="form-check-label" for="wd6">六</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" value="Sun" id="wd7"><label class="form-check-label" for="wd7">日</label></div>
+                        </div>
+                    </div>
+                    <div id="targetDateGroup" class="mb-2" style="display:none;">
+                        <label>指定日期</label><input type="date" class="form-control" id="ruleTargetDate">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-primary" onclick="saveRule()">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/bootstrap.bundle.min.js') }}"></script>
+    <script>
+
+        // --- 初始化加载 ---
+        document.addEventListener('DOMContentLoaded', () => {
+            loadTimeline(); loadRules(); loadHolidays(); loadLogs(); loadAutoStartStatus();
+            setInterval(checkManualStatus, 2000);
+        });
+
+        // --- 系统控制 ---
+        function togglePause() {
+            fetch('/toggle_pause', {method:'POST'}).then(()=>location.reload());
+        }
+
+        // --- 时间轴 ---
+        function loadTimeline() {
+            fetch('/api/timeline').then(r=>r.json()).then(data=>{
+                let html = '';
+                if(data.holiday) html += `<div class="alert alert-info">今日节假日设置: ${data.holiday.type} - ${data.holiday.description}</div>`;
+                data.events.forEach(e => html += `<div class="timeline-event"><strong>${e.time}</strong> - ${e.desc}</div>`);
+                document.getElementById('timelineList').innerHTML = html || '<p class="text-muted">今日无打铃任务</p>';
+            });
+        }
+
+        // --- 手动广播 ---
+        function manualPlay() {
+            let fd = new FormData();
+            fd.append('sound_file', document.getElementById('manualSound').value);
+            fd.append('volume', document.getElementById('manualVol').value);
+            fetch('/api/manual_play', {method:'POST', body:fd}).then(r=>r.json()).then(d=>{
+                alert(d.message); checkManualStatus();
+            });
+        }
+        function manualStop() {
+            fetch('/api/manual_stop', {method:'POST'}).then(r=>r.json()).then(d=>{
+                alert(d.message); checkManualStatus();
+            });
+        }
+        function checkManualStatus() {
+            fetch('/api/manual_status').then(r=>r.json()).then(d=>{
+                document.getElementById('manualStatus').innerText = d.is_playing ? '当前状态：🔊 播放中' : '当前状态：待机中';
+            });
+        }
+
+        // --- 规则管理 ---
+        function loadRules() {
+            fetch('/api/rules').then(r=>r.json()).then(data=>{
+                let html = '';
+                data.forEach(r => {
+                    let dayStr = r.target_date || formatWeekdays(r.weekdays);
+                    html += `<tr><td>${r.time}</td><td>${r.description||''}</td><td>${dayStr}</td><td>${r.sound_file}</td><td>${r.volume}</td><td>${r.offset_minutes}</td>
+                    <td><button class="btn btn-sm btn-outline-primary" onclick='openRuleModal(${JSON.stringify(r)})'>编辑</button> 
+                    <button class="btn btn-sm btn-outline-danger" onclick="deleteRule(${r.id})">删除</button></td></tr>`;
+                });
+                document.getElementById('rulesList').innerHTML = html;
+            });
+        }
+        function openRuleModal(rule = null) {
+            document.getElementById('ruleId').value = rule ? rule.id : '';
+            document.getElementById('ruleTime').value = rule ? rule.time : '08:00:00';
+            document.getElementById('ruleSound').value = rule ? rule.sound_file : '';
+            document.getElementById('ruleVol').value = rule ? rule.volume : 100;
+            document.getElementById('ruleOffset').value = rule ? rule.offset_minutes : 0;
+            document.getElementById('ruleDesc').value = rule ? rule.description : '';
+            
+            if(rule && rule.target_date) {
+                document.querySelector('input[name="ruleType"][value="once"]').checked = true;
+                document.getElementById('ruleTargetDate').value = rule.target_date;
+            } else {
+                document.querySelector('input[name="ruleType"][value="loop"]').checked = true;
+            }
+            toggleRuleType();
+            new bootstrap.Modal(document.getElementById('ruleModal')).show();
+        }
+        function toggleRuleType() {
+            let isOnce = document.querySelector('input[name="ruleType"]:checked').value === 'once';
+            document.getElementById('weekDaysGroup').style.display = isOnce ? 'none' : 'block';
+            document.getElementById('targetDateGroup').style.display = isOnce ? 'block' : 'none';
+        }
+        function saveRule() {
+            let fd = new FormData();
+            fd.append('id', document.getElementById('ruleId').value);
+            fd.append('time', document.getElementById('ruleTime').value);
+            fd.append('sound_file', document.getElementById('ruleSound').value);
+            fd.append('volume', document.getElementById('ruleVol').value);
+            fd.append('offset', document.getElementById('ruleOffset').value);
+            fd.append('description', document.getElementById('ruleDesc').value);
+            
+            let isOnce = document.querySelector('input[name="ruleType"]:checked').value === 'once';
+            if(isOnce) {
+                fd.append('target_date', document.getElementById('ruleTargetDate').value);
+            } else {
+                document.querySelectorAll('#weekDaysGroup input:checked').forEach(cb => fd.append('weekday', cb.value));
+            }
+            
+            fetch('/save_rule', {method:'POST', body:fd}).then(()=>{
+                bootstrap.Modal.getInstance(document.getElementById('ruleModal')).hide();
+                loadRules();
+            });
+        }
+        function deleteRule(id) {
+            if(confirm('确定删除？')) fetch(`/delete_rule/${id}`, {method:'POST'}).then(()=>loadRules());
+        }
+
+        // --- 节假日 ---
+        function loadHolidays() {
+            fetch('/holidays').then(r=>r.json()).then(data=>{
+                let html = '';
+                data.forEach(h => {
+                    html += `<tr><td>${h.date}</td><td>${h.type}</td><td>${h.description||''}</td>
+                    <td><button class="btn btn-sm btn-outline-danger" onclick="deleteHoliday(${h.id})">删除</button></td></tr>`;
+                });
+                document.getElementById('holidaysList').innerHTML = html;
+            });
+        }
+        function addHoliday() {
+            let fd = new FormData();
+            fd.append('date', document.getElementById('holDate').value);
+            fd.append('type', document.getElementById('holType').value);
+            fd.append('description', document.getElementById('holDesc').value);
+            fetch('/holidays', {method:'POST', body:fd}).then(()=>{loadHolidays(); loadTimeline();});
+        }
+        function deleteHoliday(id) {
+            if(confirm('确定删除？')) fetch(`/delete_holiday/${id}`, {method:'POST'}).then(()=>{loadHolidays(); loadTimeline();});
+        }
+
+        // --- 日志 ---
+        function loadLogs() {
+            fetch('/logs').then(r=>r.json()).then(data=>{
+                let html = '';
+                data.forEach(l => html += `<tr><td>${l.trigger_time}</td><td>${l.status}</td><td>${l.sound_file}</td><td>${l.message}</td></tr>`);
+                document.getElementById('logsList').innerHTML = html;
+            });
+        }
+
+        // --- 系统设置 ---
+        function loadAutoStartStatus() {
+            fetch('/api/auto_start').then(r=>r.json()).then(d=>{
+                document.getElementById('autoStartSwitch').checked = d.status === '1';
+            });
+        }
+        function toggleAutoStart(checked) {
+            let fd = new FormData();
+            fd.append('enable', checked ? '1' : '0');
+            fetch('/api/auto_start', {method:'POST', body:fd});
+        }
+        function changePassword() {
+            let fd = new FormData();
+            fd.append('old_password', document.getElementById('oldPwd').value);
+            fd.append('new_password', document.getElementById('newPwd').value);
+            fetch('/change_password', {method:'POST', body:fd}).then(r=>r.json()).then(d=>{
+                alert(d.status === 'success' ? '✅ 密码修改成功' : '❌ ' + d.msg);
+            });
+        }
+        
+        // 修改端口逻辑
+        function changePort() {
+            const newPort = document.getElementById('newPortInput').value.trim();
+            if (!newPort || !/^\d+$/.test(newPort) || newPort < 1024 || newPort > 65535) {
+                alert('❌ 端口号必须是 1024 到 65535 之间的有效数字！');
+                return;
+            }
+            if (!confirm('⚠️ 修改端口后，程序需要完全退出并重启才能生效。\n确定要继续吗？')) return;
+            
+            const formData = new FormData();
+            formData.append('port', newPort);
+            fetch('/api/change_port', { method: 'POST', body: formData })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        alert('✅ ' + data.msg);
+                        // 更新页面上的当前端口显示
+                        document.querySelector('input[disabled][value="{{ current_port }}"]').value = newPort;
+                        document.getElementById('newPortInput').value = '';
+                    } else {
+                        alert('❌ 修改失败: ' + data.msg);
+                    }
+                });
+        }
+
+        // 将英文星期转换为中文显示
+        function formatWeekdays(weekdays) {
+            if (!weekdays || weekdays === 'Everyday') return '每天';
+            weekdays = String(weekdays); // 转为字符串，防止后端返回的是数组
+            
+            const map = {
+                'Mon': '周一', 'Tue': '周二', 'Wed': '周三', 'Thu': '周四', 
+                'Fri': '周五', 'Sat': '周六', 'Sun': '周日',
+                'mon': '周一', 'tue': '周二', 'wed': '周三', 'thu': '周四', 
+                'fri': '周五', 'sat': '周六', 'sun': '周日'
+            };
+            
+            // 1. 替换英文单词为中文
+            let result = weekdays.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun|mon|tue|wed|thu|fri|sat|sun)\b/g, match => map[match]);
+            // 2. 把逗号换成中文顿号，横杠换成"至"（比如 Mon-Fri 变成 周一 至 周五）
+            return result.replace(/,/g, '、').replace(/-/g, '至');
+        }
+
+        document.getElementById('importCsvForm').addEventListener('submit', function(e) {
+            e.preventDefault(); // 阻止表单默认提交刷新页面
+            const fileInput = document.getElementById('csvFileInput');
+            const submitBtn = this.querySelector('button[type="submit"]'); // 获取提交按钮用于防抖
+            const resultDiv = document.getElementById('importResultMsg');
+            if (!fileInput.files[0]) {
+                resultDiv.innerHTML = '<span style="color:red;">❌ 请先选择 CSV 文件</span>';
+                return;
+            }
+            // 禁用按钮，防止重复点击
+            if(submitBtn) submitBtn.disabled = true;
+            resultDiv.innerHTML = '<span style="color:blue;">⏳ 正在导入，请稍候...</span>';
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+            fetch('/import_csv', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    let msg = `<span style="color:green;">✅ 成功导入 ${data.count} 条规则！</span>`;
+                    if (data.errors && data.errors.length > 0) {
+                        msg += `<br><span style="color:orange;">⚠️ 部分行跳过: ${data.errors.slice(0, 3).join(', ')}${data.errors.length > 3 ? '...' : ''}</span>`;
+                    }
+                    resultDiv.innerHTML = msg;
+                    loadRules(); 
+                    loadTimeline(); 
+                    fileInput.value = ''; 
+                } else {
+                    resultDiv.innerHTML = `<span style="color:red;">❌ 导入失败: ${data.msg || '未知错误'}</span>`;
+                }
+            })
+            .catch(error => {
+                resultDiv.innerHTML = `<span style="color:red;">❌ 网络请求异常: ${error}</span>`;
+            })
+            .finally(() => {
+                if(submitBtn) submitBtn.disabled = false;
+            });
+        });
+
+
+    </script>
+</body>
+</html>
